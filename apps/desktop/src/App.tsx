@@ -1,4 +1,14 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+
+import type {
+  DashboardSummary,
+  DeploymentLogRecord,
+  DeploymentRecord,
+  HealthResponse,
+  ProjectDetail,
+  ProjectSummary,
+  ServerRecord
+} from "@deploy/shared";
 
 type SidebarItem =
   | "Dashboard"
@@ -589,16 +599,203 @@ const pageMeta: Record<SidebarItem, { kicker: string; title: string; description
   }
 };
 
+const apiBaseUrl = (
+  import.meta.env.VITE_API_URL ??
+  import.meta.env.VITE_AGENT_URL ??
+  `${window.location.protocol}//${window.location.hostname}:5050`
+).replace(/\/$/, "");
+
 export default function App() {
   const [activePage, setActivePage] = useState<SidebarItem>("Dashboard");
   const [selectedProject, setSelectedProject] = useState<ProjectRecord>(projects[0]);
   const [selectedStatus, setSelectedStatus] = useState<DeploymentState>("starting_container");
   const [logFilter, setLogFilter] = useState<"all" | LogLevel>("all");
+  const [dashboardData, setDashboardData] = useState<DashboardSummary | null>(null);
+  const [projectRows, setProjectRows] = useState<ProjectSummary[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedProjectDetail, setSelectedProjectDetail] = useState<ProjectDetail | null>(null);
+  const [serverRows, setServerRows] = useState<ServerRecord[]>([]);
+  const [apiHealth, setApiHealth] = useState<HealthResponse | null>(null);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [deploymentLogs, setDeploymentLogs] = useState<DeploymentLogRecord[]>([]);
+  const [currentDeployment, setCurrentDeployment] = useState<DeploymentRecord | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    void loadInitialData();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedProjectId) {
+      return;
+    }
+
+    void loadProjectDetail(selectedProjectId);
+  }, [selectedProjectId]);
+
+  useEffect(() => {
+    const deploymentId = dashboardData?.recentDeployments[0]?.id;
+    if (!deploymentId) {
+      return;
+    }
+
+    void loadDeployment(deploymentId);
+  }, [dashboardData?.recentDeployments]);
 
   const visibleLogs = useMemo(
-    () => (logFilter === "all" ? logEntries : logEntries.filter((entry) => entry.level === logFilter)),
-    [logFilter]
+    () => {
+      const source = deploymentLogs.length
+        ? deploymentLogs.map((entry) => ({
+            level: entry.level,
+            timestamp: new Date(entry.createdAt).toLocaleTimeString(),
+            message: entry.message
+          }))
+        : logEntries;
+      return logFilter === "all" ? source : source.filter((entry) => entry.level === logFilter);
+    },
+    [deploymentLogs, logFilter]
   );
+
+  const dashboardMetricCards = dashboardData
+    ? [
+        { label: "Total Projects", value: String(dashboardData.totalProjects), note: "Stored in MySQL", tone: "blue" },
+        { label: "Running Apps", value: String(dashboardData.runningApps), note: "Latest active services", tone: "green" },
+        { label: "Failed Deployments", value: String(dashboardData.failedDeployments), note: "Need follow-up", tone: "red" },
+        { label: "Pending Approvals", value: String(dashboardData.pendingApprovals), note: "Production only", tone: "amber" }
+      ]
+    : dashboardMetrics;
+
+  const recentDeploymentRows = dashboardData
+    ? dashboardData.recentDeployments.map((item) => ({
+        project: item.projectName,
+        branch: item.branch,
+        status: item.status,
+        time: item.timeLabel,
+        commit: item.commitHash ?? "-",
+        server: item.serverName ?? "-"
+      }))
+    : recentDeployments;
+
+  const projectTableRows: ProjectRecord[] = projectRows.length
+    ? projectRows.map((project) => ({
+        name: project.name,
+        environment: project.environment,
+        domain: project.domain ?? "-",
+        branch: project.branch,
+        status:
+          project.status.toLowerCase() === "failed"
+            ? "Failed"
+            : project.status.toLowerCase() === "stopped"
+              ? "Stopped"
+              : "Running",
+        lastDeploy: project.lastDeployAt ? new Date(project.lastDeployAt).toLocaleString() : "-",
+        owner: project.owner ?? "-",
+        server: project.serverName ?? "-"
+      }))
+    : projects;
+
+  const healthMetrics = [
+    { label: "CPU Usage", value: dashboardData?.cpuUsage ?? serverMetrics[0].value },
+    { label: "RAM Usage", value: dashboardData?.ramUsage ?? serverMetrics[1].value },
+    { label: "Disk Usage", value: dashboardData?.diskUsage ?? serverMetrics[2].value }
+  ];
+
+  const effectiveProject = selectedProjectDetail
+    ? {
+        status: selectedProjectDetail.status,
+        currentVersion: selectedProjectDetail.currentVersion ?? "-",
+        branch: selectedProjectDetail.branch,
+        commitHash: selectedProjectDetail.commitHash ?? "-",
+        domain: selectedProjectDetail.domain ?? "-",
+        server: selectedProjectDetail.serverName ?? "-",
+        containerName: selectedProjectDetail.containerName ?? `${selectedProjectDetail.slug}-app`,
+        lastDeploy: selectedProjectDetail.lastDeployAt ? new Date(selectedProjectDetail.lastDeployAt).toLocaleString() : "-"
+      }
+    : {
+        status: selectedProject.status,
+        currentVersion: "release-2026.04.29",
+        branch: selectedProject.branch,
+        commitHash: "b91e2d4f03",
+        domain: selectedProject.domain,
+        server: selectedProject.server,
+        containerName: `${selectedProject.name}-app`,
+        lastDeploy: `${selectedProject.lastDeploy} WIB`
+      };
+
+  async function loadInitialData() {
+    try {
+      const [health, summary, projectsData, serversData, approvalsData] = await Promise.all([
+        fetchJson<HealthResponse>("/health"),
+        fetchJson<DashboardSummary>("/api/dashboard/summary"),
+        fetchJson<ProjectSummary[]>("/api/projects"),
+        fetchJson<ServerRecord[]>("/api/servers"),
+        fetchJson<any[]>("/api/approvals")
+      ]);
+
+      setApiHealth(health);
+      setDashboardData(summary);
+      setProjectRows(projectsData);
+      setServerRows(serversData);
+      setPendingApprovalsCount(approvalsData.filter((item) => item.status === "pending").length);
+      setApiError(null);
+
+      if (projectsData[0]) {
+        setSelectedProjectId(projectsData[0].id);
+        setSelectedProject({
+          name: projectsData[0].name,
+          environment: projectsData[0].environment,
+          domain: projectsData[0].domain ?? "-",
+          branch: projectsData[0].branch,
+          status: "Running",
+          lastDeploy: projectsData[0].lastDeployAt ? new Date(projectsData[0].lastDeployAt).toLocaleString() : "-",
+          owner: projectsData[0].owner ?? "-",
+          server: projectsData[0].serverName ?? "-"
+        });
+      }
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Failed to reach backend API.");
+    }
+  }
+
+  async function loadProjectDetail(projectId: string) {
+    try {
+      const detail = await fetchJson<ProjectDetail>(`/api/projects/${projectId}`);
+      setSelectedProjectDetail(detail);
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Failed to load project detail.");
+    }
+  }
+
+  async function loadDeployment(deploymentId: string) {
+    try {
+      const detail = await fetchJson<DeploymentRecord & { logs: DeploymentLogRecord[] }>(`/api/deployments/${deploymentId}`);
+      setCurrentDeployment(detail);
+      setSelectedStatus((statuses.includes(detail.status as DeploymentState) ? detail.status : "queued") as DeploymentState);
+      setDeploymentLogs(detail.logs);
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Failed to load deployment.");
+    }
+  }
+
+  async function handleDeploy(projectName: string) {
+    const project = projectRows.find((item) => item.name === projectName);
+    if (!project) {
+      return;
+    }
+
+    try {
+      const deployment = await postJson<DeploymentRecord & { logs: DeploymentLogRecord[] }>(
+        `/api/projects/${project.id}/deploy`,
+        {}
+      );
+      setActionMessage(`Deployment #${deployment.deploymentNumber} queued for ${project.name}.`);
+      setActivePage("Deployments");
+      await Promise.all([loadDeployment(deployment.id), loadInitialData()]);
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Deploy action failed.");
+    }
+  }
 
   return (
     <main className="platform-shell">
@@ -627,8 +824,8 @@ export default function App() {
 
         <section className="sidebar-foot">
           <span>Worker Queue</span>
-          <strong>4 jobs active</strong>
-          <p>Redis + BullMQ, rollback policy aktif, approval hanya untuk production.</p>
+          <strong>{apiHealth?.workerMode === "redis" ? "Redis worker mode" : "Inline local mode"}</strong>
+          <p>{apiHealth?.queue.detail ?? "Queue status will appear after backend health check succeeds."}</p>
         </section>
       </aside>
 
@@ -640,8 +837,8 @@ export default function App() {
           </label>
 
           <div className="topbar-actions">
-            <div className="chip">3 alerts</div>
-            <div className="chip">2 approvals</div>
+            <div className="chip">{apiHealth?.mysql.available ? "MySQL connected" : "MySQL offline"}</div>
+            <div className="chip">{pendingApprovalsCount} approvals</div>
             <div className="profile-card">
               <strong>Fauzan Admin</strong>
               <span>platform-admin</span>
@@ -654,7 +851,11 @@ export default function App() {
             <div>
               <p className="section-kicker">{pageMeta[activePage].kicker}</p>
               <h2>{pageMeta[activePage].title}</h2>
-              <p>{pageMeta[activePage].description}</p>
+              <p>
+                {pageMeta[activePage].description}
+                {apiError ? ` API error: ${apiError}` : ""}
+                {actionMessage ? ` ${actionMessage}` : ""}
+              </p>
             </div>
 
             <div className="heading-actions">
@@ -670,7 +871,7 @@ export default function App() {
           {activePage === "Dashboard" && (
             <>
               <section className="metrics-grid">
-                {dashboardMetrics.map((metric) => (
+                {dashboardMetricCards.map((metric) => (
                   <article key={metric.label} className={`metric-card tone-${metric.tone}`}>
                     <span>{metric.label}</span>
                     <strong>{metric.value}</strong>
@@ -684,7 +885,7 @@ export default function App() {
                   <PanelHead kicker="Dashboard" title="Recent deployments" />
                   <DataTable
                     headers={["Project", "Branch", "Status", "Commit", "Server", "Time"]}
-                    rows={recentDeployments.map((item) => [
+                    rows={recentDeploymentRows.map((item) => [
                       item.project,
                       item.branch,
                       <span className={`status-pill ${item.status}`} key={`${item.project}-status`}>
@@ -700,15 +901,15 @@ export default function App() {
                 <article className="panel">
                   <PanelHead kicker="Server Health" title="Primary Ubuntu Worker" />
                   <div className="health-stack">
-                    {serverMetrics.map((metric) => (
+                    {healthMetrics.map((metric) => (
                       <HealthBar key={metric.label} label={metric.label} value={metric.value} />
                     ))}
                   </div>
                   <div className="server-facts">
-                    <Fact label="Docker" value="healthy" />
-                    <Fact label="Proxy" value="Traefik" />
+                    <Fact label="Docker" value={serverRows[0]?.dockerEnabled ? "healthy" : "unknown"} />
+                    <Fact label="Proxy" value={serverRows[0]?.proxyEnabled ? "Traefik" : "disabled"} />
                     <Fact label="SSL" value="Let's Encrypt" />
-                    <Fact label="Queue" value="3 waiting" />
+                    <Fact label="Queue" value={apiHealth?.workerMode === "redis" ? "redis mode" : "inline mode"} />
                   </div>
                 </article>
               </section>
@@ -779,10 +980,18 @@ export default function App() {
                         </tr>
                       </thead>
                       <tbody>
-                        {projects.map((project) => (
-                          <tr key={project.name}>
-                            <td>
-                              <button type="button" className="row-link" onClick={() => setSelectedProject(project)}>
+                    {projectTableRows.map((project) => (
+                      <tr key={project.name}>
+                        <td>
+                              <button
+                                type="button"
+                                className="row-link"
+                                onClick={() => {
+                                  setSelectedProject(project);
+                                  const resolved = projectRows.find((item) => item.name === project.name);
+                                  setSelectedProjectId(resolved?.id ?? null);
+                                }}
+                              >
                                 {project.name}
                               </button>
                             </td>
@@ -797,7 +1006,18 @@ export default function App() {
                               <div className="action-row">
                                 {["Deploy", "Redeploy", "Logs", "Settings", "Stop", "Restart", "Rollback"].map(
                                   (action) => (
-                                    <button key={action} type="button" className="mini-button">
+                                    <button
+                                      key={action}
+                                      type="button"
+                                      className="mini-button"
+                                      onClick={() => {
+                                        if (action === "Deploy" || action === "Redeploy") {
+                                          void handleDeploy(project.name);
+                                        } else if (action === "Logs") {
+                                          setActivePage("Deployments");
+                                        }
+                                      }}
+                                    >
                                       {action}
                                     </button>
                                   )
@@ -812,7 +1032,7 @@ export default function App() {
                 </article>
 
                 <article className="panel">
-                  <PanelHead kicker="Project Detail" title={selectedProject.name} />
+                  <PanelHead kicker="Project Detail" title={selectedProjectDetail?.name ?? selectedProject.name} />
                   <div className="detail-tabs">
                     {["Overview", "Deployments", "Logs", "Environment", "Docker", "Domain & SSL", "Settings", "Audit"].map(
                       (tab) => (
@@ -823,14 +1043,14 @@ export default function App() {
                     )}
                   </div>
                   <div className="detail-grid">
-                    <Fact label="Status" value={selectedProject.status} />
-                    <Fact label="Current Version" value="release-2026.04.29" />
-                    <Fact label="Branch" value={selectedProject.branch} />
-                    <Fact label="Commit Hash" value="b91e2d4f03" />
-                    <Fact label="Domain" value={selectedProject.domain} />
-                    <Fact label="Server" value={selectedProject.server} />
-                    <Fact label="Container Name" value={`${selectedProject.name}-app`} />
-                    <Fact label="Last Deploy" value={`${selectedProject.lastDeploy} WIB`} />
+                    <Fact label="Status" value={effectiveProject.status} />
+                    <Fact label="Current Version" value={effectiveProject.currentVersion} />
+                    <Fact label="Branch" value={effectiveProject.branch} />
+                    <Fact label="Commit Hash" value={effectiveProject.commitHash} />
+                    <Fact label="Domain" value={effectiveProject.domain} />
+                    <Fact label="Server" value={effectiveProject.server} />
+                    <Fact label="Container Name" value={effectiveProject.containerName} />
+                    <Fact label="Last Deploy" value={effectiveProject.lastDeploy} />
                   </div>
                   <div className="action-row">
                     {["Redeploy", "Restart", "Stop", "Rollback", "Open App"].map((action) => (
@@ -874,9 +1094,9 @@ export default function App() {
                   <div className="panel-head">
                     <div>
                       <p className="panel-kicker">Deployment Logs</p>
-                      <h3>Deployment #DEP-1024</h3>
+                      <h3>Deployment #{currentDeployment?.deploymentNumber ? `DEP-${String(currentDeployment.deploymentNumber).padStart(4, "0")}` : "DEP-1024"}</h3>
                     </div>
-                    <span className="status-pill running">Running</span>
+                    <span className={`status-pill ${currentDeployment?.status ?? "running"}`}>{currentDeployment?.status ?? "running"}</span>
                   </div>
                   <div className="step-list">
                     {deploymentSteps.map((step) => (
@@ -1007,14 +1227,14 @@ export default function App() {
               <article className="panel">
                 <PanelHead kicker="Review & Submit" title="Final summary before queue" />
                 <div className="summary-list">
-                  <SummaryRow label="Project" value="api-staging" />
-                  <SummaryRow label="Repo" value="git@github.com:company/api.git" />
-                  <SummaryRow label="Branch" value="staging" />
-                  <SummaryRow label="Domain" value="api-staging.company.com" />
-                  <SummaryRow label="Port" value="3000" />
-                  <SummaryRow label="SSL" value="Enabled" />
-                  <SummaryRow label="Database" value="PostgreSQL 16" />
-                  <SummaryRow label="Rollback" value="Enabled" />
+                  <SummaryRow label="Project" value={selectedProjectDetail?.name ?? "api-staging"} />
+                  <SummaryRow label="Repo" value={selectedProjectDetail?.repoUrl ?? "git@github.com:company/api.git"} />
+                  <SummaryRow label="Branch" value={selectedProjectDetail?.branch ?? "staging"} />
+                  <SummaryRow label="Domain" value={selectedProjectDetail?.domain ?? "api-staging.company.com"} />
+                  <SummaryRow label="Port" value={String(selectedProjectDetail?.internalPort ?? 3000)} />
+                  <SummaryRow label="SSL" value={selectedProjectDetail?.domainConfig?.sslEnabled ? "Enabled" : "Disabled"} />
+                  <SummaryRow label="Database" value={selectedProjectDetail?.database?.type ? `${selectedProjectDetail.database.type} ${selectedProjectDetail.database.version ?? ""}`.trim() : "PostgreSQL 16"} />
+                  <SummaryRow label="Rollback" value={selectedProjectDetail?.policy.rollbackOnFailure ? "Enabled" : "Disabled"} />
                 </div>
                 <div className="action-row">
                   <button type="button" className="ghost-button">
@@ -1305,6 +1525,30 @@ export default function App() {
       </section>
     </main>
   );
+}
+
+async function fetchJson<T>(path: string): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}${path}`);
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(errorText || `Request failed with ${response.status}`);
+  }
+  return (await response.json()) as T;
+}
+
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(errorText || `Request failed with ${response.status}`);
+  }
+  return (await response.json()) as T;
 }
 
 function PanelHead({

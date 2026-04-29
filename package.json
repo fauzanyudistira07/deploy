@@ -4,9 +4,11 @@
   "version": "0.1.0",
   "packageManager": "pnpm@9.0.0",
   "scripts": {
-    "dev": "concurrently \"pnpm dev:agent\" \"pnpm dev:desktop\"",
-    "dev:agent": "pnpm --filter @deploy/agent dev",
+    "dev": "concurrently \"pnpm dev:backend\" \"pnpm dev:desktop\"",
+    "dev:all": "concurrently \"pnpm dev:backend\" \"pnpm dev:worker\" \"pnpm dev:desktop\"",
+    "dev:backend": "pnpm --filter @deploy/backend dev",
     "dev:desktop": "pnpm --filter @deploy/desktop dev",
+    "dev:worker": "pnpm --filter @deploy/worker dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck"
   },
