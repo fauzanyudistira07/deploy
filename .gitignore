@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.turbo/
+.pnpm-store/
+coverage/
+.DS_Store
+
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/.cargo/
+apps/desktop/.env
+apps/agent/.env
+
+apps/agent/deployments/

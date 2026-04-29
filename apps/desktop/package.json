@@ -1,0 +1,27 @@
+{
+  "name": "@deploy/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "vite:dev": "vite --host 0.0.0.0 --port 1420",
+    "vite:build": "vite build",
+    "build": "tsc --noEmit && vite build",
+    "bundle": "pnpm run build && tauri build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@deploy/shared": "workspace:*",
+    "@tauri-apps/api": "2.5.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.5.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.3",
+    "vite": "^5.4.10"
+  }
+}

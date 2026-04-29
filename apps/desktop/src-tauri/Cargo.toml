@@ -1,0 +1,15 @@
+[package]
+name = "deploy-desk"
+version = "0.1.0"
+description = "Desktop client for the local deploy MVP"
+authors = ["OpenAI"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2.5.6", features = [] }
+
+[dependencies]
+tauri = { version = "2.5.5", features = [] }
+
+[features]
+default = []

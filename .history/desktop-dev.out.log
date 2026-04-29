@@ -1,0 +1,19 @@
+
+> local-deploy-monorepo@0.1.0 dev:desktop C:\Users\admin\Documents\PKL- SOLU\deploy
+> pnpm --filter @deploy/desktop dev
+
+
+> @deploy/desktop@0.1.0 dev C:\Users\admin\Documents\PKL- SOLU\deploy\apps\desktop
+> tauri dev
+
+
+> @deploy/desktop@0.1.0 vite:dev C:\Users\admin\Documents\PKL- SOLU\deploy\apps\desktop
+> vite --host 0.0.0.0 --port 1420
+
+Port 1420 is in use, trying another one...
+
+  [32m[1mVITE[22m v5.4.21[39m  [2mready in [0m[1m19537[22m[2m[0m ms[22m
+
+  [32m➜[39m  [1mLocal[22m:   [36mhttp://localhost:[1m1421[22m/[39m
+  [32m➜[39m  [1mNetwork[22m: [36mhttp://192.168.11.3:[1m1421[22m/[39m
+  [32m➜[39m  [1mNetwork[22m: [36mhttp://192.168.10.92:[1m1421[22m/[39m

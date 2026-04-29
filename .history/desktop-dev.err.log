@@ -1,0 +1,4 @@
+     Running BeforeDevCommand (`pnpm run vite:dev`)
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching C:\Users\admin\Documents\PKL- SOLU\deploy\apps\desktop\src-tauri for changes...
+[1m[92m    Blocking[0m waiting for file lock on artifact directory

@@ -1,0 +1,8 @@
+
+> local-deploy-monorepo@0.1.0 dev:agent C:\Users\admin\Documents\PKL- SOLU\deploy
+> pnpm --filter @deploy/agent dev
+
+
+> @deploy/agent@0.1.0 dev C:\Users\admin\Documents\PKL- SOLU\deploy\apps\agent
+> tsx watch src/index.ts
+
